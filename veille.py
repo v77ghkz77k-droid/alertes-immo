@@ -4,7 +4,7 @@ from criteres import evaluer, detail
 from sources import charger, catalogue, extraire, diagnostic, ROOT
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
-import csv
+import csv, os, tempfile
 from pathlib import Path
 from urllib.request import urlopen
 from urllib.parse import urlencode
@@ -66,23 +66,67 @@ def lot(fiches,cache,seen,debut):
         compte[host]=compte.get(host,0)+1
         yield url,cp
 
+def associer(token):
+    def api(methode, **params):
+        try:
+            with urlopen('https://api.telegram.org/bot'+token+'/'+methode,
+                         urlencode(params).encode(),timeout=20) as res:
+                return json.load(res)['result']
+        except Exception as exc:
+            erreur=getattr(exc,'code',None)
+            if erreur in (401,404):
+                sys.exit('Jeton refusé. Vérifie le jeton dans BotFather.')
+            if erreur==409:
+                sys.exit('Conflit Telegram. Ferme les autres veilles ou vérifie le webhook du bot.')
+            sys.exit('Telegram inaccessible. Vérifie la connexion et relance le robot.')
+
+    nom=api('getMe')['username']
+    code=secrets.token_hex(6)
+    print(f"Sur ton iPhone, ouvre https://t.me/{nom} et touche Démarrer si proposé.")
+    print("Envoie uniquement ce code dans la conversation privée avec @"+nom,flush=True)
+    print(code,flush=True)
+    print("Attente automatique pendant 2 minutes. Inutile d’appuyer sur Entrée.",flush=True)
+    fin=time.monotonic()+120
+    params={}
+    while time.monotonic()<fin:
+        for update in api('getUpdates',timeout=5,**params):
+            params['offset']=update['update_id']+1
+            msg=update.get('message',{})
+            chat=msg.get('chat',{})
+            if chat.get('type')=='private' and msg.get('text','').strip()==code:
+                print('Association réussie. Envoi du message de démarrage…')
+                return chat['id']
+    sys.exit('Délai expiré. Relance le robot pour obtenir un nouveau code.')
+
+
+def configurer():
+    if not sys.stdin.isatty():
+        sys.exit('Ouvre un terminal interactif pour saisir le jeton.')
+    token=getpass.getpass('Jeton du bot Telegram (masqué) : ').strip()
+    if not re.fullmatch(r'\d+:[\w-]+',token):
+        sys.exit('Jeton invalide.')
+    return token,associer(token)
+
+
 def main():
-    active='--telegram' in sys.argv
+    conf=Path.home()/'.config'/'alertes-immo'/'telegram.json'
+    if '--configurer' in sys.argv:
+        token,chat=configurer()
+        conf.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w',dir=conf.parent,delete=False) as f:
+            json.dump(dict(token=token,chat=chat),f)
+        os.replace(f.name,conf)
+        return
+    service='--service' in sys.argv
+    active=service or '--telegram' in sys.argv
     state=Path.home()/'.veille-orpi-lily.json'
     seen=set(json.loads(state.read_text())) if active and state.exists() else set()
     if active:
-        token=getpass.getpass('Jeton du bot Telegram (masqué) : ').strip()
-        if not re.fullmatch(r'\d+:[\w-]+',token):
-            sys.exit('Jeton invalide.')
-        code=secrets.token_hex(6)
-        print('Envoie ce code en privé à ton bot dans Telegram :',code)
-        input('Puis appuie sur Entrée ici.')
-        try:
-            with urlopen('https://api.telegram.org/bot'+token+'/getUpdates',timeout=20) as res:
-                messages=[u.get('message',{}) for u in json.load(res)['result']]
-            chat=next(m['chat']['id'] for m in messages if m.get('text','').strip()==code and m['chat']['type']=='private')
-        except Exception:
-            sys.exit('Association impossible. Relance la veille et envoie le nouveau code à ton bot.')
+        if service:
+            data=json.loads(conf.read_text())
+            token,chat=data['token'],data['chat']
+        else:
+            token,chat=configurer()
         def send(message):
             try:
                 payload=urlencode(dict(chat_id=chat,text=message)).encode()
@@ -90,7 +134,8 @@ def main():
                     if not json.load(res)['ok']: raise ValueError()
             except Exception:
                 sys.exit('Envoi impossible. Vérifie le jeton, ton identifiant et le démarrage du bot.')
-        send('Veille multi-agences démarrée sur le Mac. 1 050 € CC max · 18 m² min · studio/T2 · priorité ligne 11.')
+        appareil='Raspberry Pi' if service else 'Mac'
+        send(f'Veille multi-agences démarrée sur le {appareil}. 1 050 € CC max · 18 m² min · studio/T2 · priorité ligne 11.')
     cache={}
     precedentes=set()
     while True:

@@ -1,0 +1,133 @@
+"""Veille locale multi-agences. Sans argument, aperçu sans envoi."""
+import getpass,json,re,sys,time,secrets
+from criteres import evaluer, detail
+from sources import charger, catalogue, extraire, diagnostic, ROOT
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlsplit
+import csv
+from pathlib import Path
+from urllib.request import urlopen
+from urllib.parse import urlencode
+
+zones={'paris-10':'75010','paris-3':'75003','paris-11':'75011','paris-19':'75019','paris-20':'75020','les-lilas':'93260'}
+zones.update({f'paris-{n}':f'750{n:02}' for n in (8,9,17,18)})
+def annonces(page,cp):
+    return {'https://www.orpi.com'+path for path in re.findall(r'href="(/annonce-location-appartement-[a-z0-9-]+/)"',page) if "-"+cp+"-" in path and not re.search(r"appartement-t(?:[3-9]|[1-9]\d+)-",path)}
+
+INTERVALLE=300
+GUY_HOQUET='https://www.guy-hoquet.com/sitemaps/annonces.xml'
+
+def guy_hoquet(xml):
+    liens=re.findall(r'<loc>(https://www\.guy-hoquet\.com/agence/[\w-]+/location/appartement-[12]-pieces?-[\w-]+?-(\d{5})-[\w-]+)</loc>',xml)
+    return {url:cp for url,cp in liens if cp in zones.values()}
+
+def source(job):
+    mode,url=job
+    try:
+        page=charger(url)
+        if mode=='guy':
+            fiches=guy_hoquet(page)
+        elif mode in zones.values():
+            fiches=dict.fromkeys(annonces(page,mode),mode)
+        else:
+            fiches=extraire(url,page,mode)
+        return fiches,'lu' if fiches else 'aucune fiche ciblée reconnue'
+    except Exception as e:
+        return {},diagnostic(e)
+
+def collecter():
+    jobs=list(catalogue())  # Guy Hoquet exclu par ses CGU
+    jobs.extend((cp,'https://www.orpi.com/location-immobiliere-'+zone+'/louer-appartement/') for zone,cp in zones.items())
+    fiches={}
+    with ThreadPoolExecutor(8) as pool, (ROOT/'couverture.csv').open('w',encoding='utf-8-sig') as f:
+        w=csv.writer(f,delimiter=';')
+        w.writerow(['Page','Résultat','Fiches candidates','Heure locale'])
+        for (_,url),(trouvees,etat) in zip(jobs,pool.map(source,jobs)):
+            fiches.update(trouvees)
+            w.writerow([url,etat,len(trouvees),time.strftime('%Y-%m-%d %H:%M')])
+            print(url,etat,len(trouvees),flush=True)
+    return fiches
+
+def analyser(item):
+    url,cp=item
+    try:
+        page=charger(url)
+        return detail(page,cp[1]) if isinstance(cp,tuple) else evaluer(page,cp)
+    except Exception as e:
+        print('Fiche indisponible',url,diagnostic(e))
+        return ('Erreur de lecture',False)
+
+def lot(fiches,cache,seen,debut):
+    compte={}
+    for url,cp in sorted(fiches.items(),key=lambda x:cache.get(x[0],(-1,))[0]):
+        host=urlsplit(url).netloc
+        if url in seen or (url in cache and debut-cache[url][0]<3600): continue
+        if compte.get(host,0)>=3: continue
+        compte[host]=compte.get(host,0)+1
+        yield url,cp
+
+def main():
+    active='--telegram' in sys.argv
+    state=Path.home()/'.veille-orpi-lily.json'
+    seen=set(json.loads(state.read_text())) if active and state.exists() else set()
+    if active:
+        token=getpass.getpass('Jeton du bot Telegram (masqué) : ').strip()
+        if not re.fullmatch(r'\d+:[\w-]+',token):
+            sys.exit('Jeton invalide.')
+        code=secrets.token_hex(6)
+        print('Envoie ce code en privé à ton bot dans Telegram :',code)
+        input('Puis appuie sur Entrée ici.')
+        try:
+            with urlopen('https://api.telegram.org/bot'+token+'/getUpdates',timeout=20) as res:
+                messages=[u.get('message',{}) for u in json.load(res)['result']]
+            chat=next(m['chat']['id'] for m in messages if m.get('text','').strip()==code and m['chat']['type']=='private')
+        except Exception:
+            sys.exit('Association impossible. Relance la veille et envoie le nouveau code à ton bot.')
+        def send(message):
+            try:
+                payload=urlencode(dict(chat_id=chat,text=message)).encode()
+                with urlopen('https://api.telegram.org/bot'+token+'/sendMessage',payload,timeout=20) as res:
+                    if not json.load(res)['ok']: raise ValueError()
+            except Exception:
+                sys.exit('Envoi impossible. Vérifie le jeton, ton identifiant et le démarrage du bot.')
+        send('Veille multi-agences démarrée sur le Mac. 1 050 € CC max · 18 m² min · studio/T2 · priorité ligne 11.')
+    cache={}
+    precedentes=set()
+    while True:
+        debut=time.monotonic()
+        retenues=[]
+        incertaines=[]
+        fiches=collecter()
+        ordre=sorted(fiches,key=lambda u:u in precedentes)
+        relire=list(lot({u:fiches[u] for u in ordre},cache,seen,debut))
+        precedentes=set(fiches)
+        with ThreadPoolExecutor(8) as pool:
+            for (url,_),resultat in zip(relire,pool.map(analyser,relire)):
+                cache[url]=(debut,resultat)
+        attente=[]
+        for url in fiches:
+            if url in seen: continue
+            if url not in cache:
+                attente.append(url)
+                continue
+            resultat=cache[url][1]
+            if resultat:
+                label,ok=resultat
+                label+=' · '+urlsplit(url).netloc.removeprefix('www.')
+                (retenues if ok else incertaines).append((label,url))
+        (ROOT/'en-attente.txt').write_text(''.join(u+'\n' for u in attente))
+        print(len(attente),'en attente')
+        Path(__file__).with_name('a-verifier.txt').write_text(''.join(f'{l}\n{u}\n\n' for l,u in incertaines))
+        print(len(retenues),'retenues,',len(incertaines),'à vérifier',flush=True)
+        for label,url in sorted(retenues,key=lambda x:not x[0].startswith('⭐')):
+            print(label,url)
+            if active:
+                send(label+'\n'+url)
+                seen.add(url)
+                tmp=state.with_suffix('.tmp')
+                tmp.write_text(json.dumps(sorted(seen)))
+                tmp.replace(state)
+                time.sleep(1.2)
+        if not active: break
+        time.sleep(max(0,INTERVALLE-(time.monotonic()-debut)))
+if __name__=='__main__': main()

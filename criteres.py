@@ -26,7 +26,7 @@ def trajet(description,limite):
         if re.search(ligne11,contexte) and not limite: return '⭐ Favori ligne 11'
     return 'Métro à 10 min maximum' if ok else None
 
-def evaluer(page,cp):
+def evaluer(page,cp,trace=None):
     raw=re.sub(r'(?is)<(script|style)\b.*?</\1>',' ',page)
     txt=normalise(html.unescape(re.sub('<[^>]*>',' ',raw)))
     fiche=txt.split('les informations sur les risques')[0].split('bilan energetique')[0]
@@ -35,7 +35,8 @@ def evaluer(page,cp):
     if gh:
         fiche=fiche.split('retour aux resultats')[-1].split('biens similaires')[0]
         bien=(None,gh[2],gh[1])
-    prix=re.search(r'(?<!\d)((?:\d{1,2} \d{3}|\d+)(?:[.,]\d+)?) €\s*/\s*mois charges comprises',fiche)
+    # Éviter de lire « m 2 980 € » comme un loyer de 2 980 €.
+    prix=re.search(r'(?<!\w)((?:\d{1,2} \d{3}|\d+)(?:[.,]\d+)?) €\s*/\s*mois charges comprises',fiche.replace('m 2 ', 'm2 '))
     if not bien or not prix: return 'À vérifier · fiche ou charges',False
     pieces=int(bien[1])
     surface=float(bien[2].replace(',','.'))
@@ -43,9 +44,9 @@ def evaluer(page,cp):
     desc=fiche.split("avis de l'agent")[-1]
     if gh:
         desc=fiche.split('description du bien')[-1].split('informations financieres')[0]
-    return verifier(fiche,desc,cp,pieces,surface,loyer)
+    return verifier(fiche,desc,cp,pieces,surface,loyer,trace)
 
-def verifier(fiche,desc,cp,pieces,surface,loyer):
+def verifier(fiche,desc,cp,pieces,surface,loyer,trace=None):
     if cp not in zones_valides: return None
     if pieces not in (1,2) or surface<18 or loyer>1050: return None
     infos=f'{loyer:g} € CC · {surface:g} m² · {pieces} P · {cp}'
@@ -57,6 +58,8 @@ def verifier(fiche,desc,cp,pieces,surface,loyer):
         return 'Étage à vérifier · '+infos,False
     statut=trajet(desc,cp in ('75008','75009','75017','75018'))
     if not statut: return 'Trajet à vérifier · '+infos,False
+    if trace is not None:
+        trace.extend((desc,cp,pieces,surface,loyer))
     return statut+' (selon l’annonce) · '+infos,True
 
 zones_valides={'75003','75010','75011','75019','75020','93260','75008','75009','75017','75018'}
@@ -67,7 +70,7 @@ def secteur(s):
     if re.search(r'\bles lilas\b',s) and not codes: codes.add('93260')
     return codes.pop() if len(codes)==1 else ''
 
-def detail(page,indice=''):
+def detail(page,indice='',trace=None):
     raw=re.sub(r'(?is)<(script|style|footer|nav|aside)\b.*?</\1>',' ',page)
     def texte(s):
         return normalise(html.unescape(re.sub('<[^>]*>',' ',s)))
@@ -86,10 +89,11 @@ def detail(page,indice=''):
     info=titres+' '+corps[:650]
     p=re.search(r'\b(\d+)\s*(?:pieces?|p)\b|\b[tf]\s*(\d+)\b|\b(studio)\b',info)
     m=re.search(r'\b(\d+(?:[.,]\d+)?)\s*m\s*2\b',info)
-    prix=re.search(r'(?<!\d)(\d{1,2} \d{3}|\d+)([.,]\d{1,2})?\s*(?:€|eur(?:os?)?)\s*(?:(?:/\s*|par )mois\s*)?[,*( ]*(?:charges comprises|cc\b|c\.c\.)',corps)
+    # Éviter de lire « m 2 980 € » comme un loyer de 2 980 €.
+    prix=re.search(r'(?<!\w)(\d{1,2} \d{3}|\d+)([.,]\d{1,2})?\s*(?:€|eur(?:os?)?)\s*(?:(?:/\s*|par )mois\s*)?[,*( ]*(?:charges comprises|cc\b|c\.c\.)',corps.replace('m 2 ', 'm2 '))
     pieces=int(p[1] or p[2] or 1) if p else None
     if pieces and pieces not in (1,2): return None
     if m and float(m[1].replace(',','.'))<18: return None
     if not (p and m and prix): return ('À vérifier · pièces, surface ou charges · '+cp,False)
     loyer=prix[1]+(prix[2] or '')
-    return verifier(corps,corps,cp,pieces,float(m[1].replace(',','.')),float(loyer.replace(' ','').replace(',','.')))
+    return verifier(corps,corps,cp,pieces,float(m[1].replace(',','.')),float(loyer.replace(' ','').replace(',','.')),trace)

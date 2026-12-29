@@ -1,5 +1,6 @@
 """Veille locale multi-agences. Sans argument, aperçu sans envoi."""
 import getpass,json,re,sys,time,secrets
+from historique import Historique, profil, plateforme
 from criteres import evaluer, detail
 from sources import charger, catalogue, extraire, diagnostic, ROOT
 from concurrent.futures import ThreadPoolExecutor
@@ -52,7 +53,11 @@ def analyser(item):
     url,cp=item
     try:
         page=charger(url)
-        return detail(page,cp[1]) if isinstance(cp,tuple) else evaluer(page,cp)
+        trace=[]
+        resultat=detail(page,cp[1],trace) if isinstance(cp,tuple) else evaluer(page,cp,trace)
+        if resultat and resultat[1]:
+            return (*resultat,profil(page,*trace))
+        return resultat
     except Exception as e:
         print('Fiche indisponible',url,diagnostic(e))
         return ('Erreur de lecture',False)
@@ -120,7 +125,7 @@ def main():
     service='--service' in sys.argv
     active=service or '--telegram' in sys.argv
     state=Path.home()/'.veille-orpi-lily.json'
-    seen=set(json.loads(state.read_text())) if active and state.exists() else set()
+    historique=Historique(state) if active else None
     if active:
         if service:
             data=json.loads(conf.read_text())
@@ -144,34 +149,34 @@ def main():
         incertaines=[]
         fiches=collecter()
         ordre=sorted(fiches,key=lambda u:u in precedentes)
-        relire=list(lot({u:fiches[u] for u in ordre},cache,seen,debut))
+        relire=list(lot({u:fiches[u] for u in ordre},cache,set(),debut))
         precedentes=set(fiches)
         with ThreadPoolExecutor(8) as pool:
             for (url,_),resultat in zip(relire,pool.map(analyser,relire)):
                 cache[url]=(debut,resultat)
         attente=[]
         for url in fiches:
-            if url in seen: continue
             if url not in cache:
                 attente.append(url)
                 continue
             resultat=cache[url][1]
             if resultat:
-                label,ok=resultat
+                label,ok=resultat[:2]
                 label+=' · '+urlsplit(url).netloc.removeprefix('www.')
                 (retenues if ok else incertaines).append((label,url))
         (ROOT/'en-attente.txt').write_text(''.join(u+'\n' for u in attente))
         print(len(attente),'en attente')
         Path(__file__).with_name('a-verifier.txt').write_text(''.join(f'{l}\n{u}\n\n' for l,u in incertaines))
         print(len(retenues),'retenues,',len(incertaines),'à vérifier',flush=True)
-        for label,url in sorted(retenues,key=lambda x:not x[0].startswith('⭐')):
-            print(label,url)
-            if active:
-                send(label+'\n'+url)
-                seen.add(url)
-                tmp=state.with_suffix('.tmp')
-                tmp.write_text(json.dumps(sorted(seen)))
-                tmp.replace(state)
+        def ordre_alerte(item):
+            label,url=item
+            connu=active and url in historique.data['anciens']
+            return (not connu,plateforme(url),not label.startswith('⭐'),cache[url][1][2]['prix'])
+        for label,url in sorted(retenues,key=ordre_alerte):
+            if not active:
+                print(label,url)
+            elif historique.traiter(url,label,cache[url][1][2],send):
+                print(label,url)
                 time.sleep(1.2)
         if not active: break
         time.sleep(max(0,INTERVALLE-(time.monotonic()-debut)))

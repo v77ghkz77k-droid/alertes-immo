@@ -5,7 +5,7 @@
 3. Sur l’iPhone, ouvre le nouveau bot, touche Démarrer et envoie-lui le code affiché par le Mac. Valide sur le Mac. Attends la notification de démarrage.
 4. Laisse le Mac éveillé, connecté et le Terminal ouvert. Pour arrêter, tape Ctrl+C. Relance après un redémarrage. La veille ne rattrape pas les annonces disparues pendant une interruption.
 
-Le premier passage envoie les annonces retenues, puis uniquement les nouvelles URL. La liste est conservée dans ~/.veille-orpi-lily.json. Le jeton reste en mémoire pendant la session. Utilise un bot personnel dédié.
+Le robot conserve les URL et le loyer minimum de chaque bien reconnu dans ~/.veille-orpi-lily.json sur chaque appareil. Les anciennes URL sont reprises sans nouvelle alerte. Leur prix de référence est celui de la première relecture. Sur Mac, le jeton reste en mémoire pendant la session. Utilise un bot personnel dédié.
 
 ## Couverture
 
@@ -34,3 +34,14 @@ La veille Elle recherche dans Paris 3, 10, 11, 19, 20 et Les Lilas, ainsi que da
  Un site indisponible ou une modification des pages peut faire manquer des annonces. Pour un aperçu sans envoi, exécute `python3 veille.py` dans ce dossier.
 
 L’annuaire ne branche pas automatiquement les agences à la veille. Les établissements proviennent de [l’API Recherche d’entreprises](https://recherche-entreprises.api.gouv.fr/) par code postal et activité principale de l’entreprise 68.31Z. Certaines agences relevant d’autres activités, notamment la gestion, ou des établissements non diffusés peuvent manquer. Les sites sont extraits séparément des données © [contributeurs OpenStreetMap](https://www.openstreetmap.org/copyright) sous ODbL, avec les limites communales de geo.api.gouv.fr. Les deux fichiers ne s’additionnent pas.
+
+## Republications et baisses de prix
+
+Les fiches retenues restent éligibles à une relecture après une heure, selon la file d’attente. Seul un loyer inférieur au minimum connu déclenche une nouvelle alerte pour un bien identifié. Le robot privilégie les liens directs lors d’un même passage. Il utilise le secteur, les pièces, la surface, l’étage, la description, l’adresse, le métro et la référence de la photo principale quand ils sont disponibles. Il ne télécharge pas les images. Les rapprochements restent approximatifs. Une annonce ambiguë peut donc être signalée deux fois. Les plateformes comme SeLoger et Jinka ne sont pas interrogées.
+
+Pour mettre à jour un service déjà installé, lancer dans le dépôt du Pi les commandes suivantes.
+
+```sh
+git pull --ff-only && python3 -B -m unittest && systemctl --user restart alertes-immo
+systemctl --user is-active alertes-immo
+```

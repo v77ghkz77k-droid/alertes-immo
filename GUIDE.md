@@ -28,8 +28,8 @@ La veille Elle recherche dans Paris 3, 10, 11, 19, 20 et Les Lilas, ainsi que da
 
 - Studio ou deux-pièces, vide ou meublé, dès 18 m² et jusqu’à 1 050 € charges comprises.
 - Rez-de-chaussée accepté uniquement avec jardin.
-- 10 minutes à pied maximum du métro selon le texte de l’annonce. Aucun calcul d’itinéraire indépendant. Les favoris ⭐ ligne 11, de Châtelet à Mairie des Lilas incluse, passent en premier à chaque cycle dans les secteurs choisis.
-- Le fichier a-verifier.txt est remplacé à chaque passage. Il regroupe les fiches ambiguës, y compris celles dont le trajet est impossible à confirmer. Les formulations non reconnues peuvent causer des erreurs.
+- Quand la durée manque, les offres admissibles à Paris 3, 10, 11, 19, 20 et aux Lilas sont envoyées avec la mention « 🔎 Trajet métro à vérifier ». Un trajet identifié au-delà de 10 minutes reste sans alerte. Pour Place de Clichy et La Fourche, la marche de 10 minutes maximum doit toujours être indiquée. Aucun calcul d’itinéraire indépendant. Les favoris ⭐ ligne 11, de Châtelet à Mairie des Lilas incluse, passent en premier à chaque cycle dans les secteurs choisis.
+- Le fichier a-verifier.txt est remplacé à chaque passage. Il regroupe les fiches ambiguës, y compris les trajets hors limite. Les formulations non reconnues peuvent causer des erreurs.
 
  Un site indisponible ou une modification des pages peut faire manquer des annonces. Pour un aperçu sans envoi, exécute `python3 veille.py` dans ce dossier.
 

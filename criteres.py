@@ -9,6 +9,8 @@ ouest=r'\b(?:place de clichy|la fourche)\b'
 metro=r'\b(?:metro|metropolitain|m ?\d{1,2}|station de metro)\b'
 duree=r'\b(\d{1,3})\s*(?:min(?:ute)?s?)\b'
 
+hors_ligne=r"serge gainsbourg|romainville|montreuil hopital|la dhuys|coteaux? beauclair|rosny"
+
 def trajet(description,limite):
     ok=False
     for part in re.split(r'[.;!?]|\s+et a |,\s*(?=a?\s*\d+ min)',description):
@@ -20,7 +22,7 @@ def trajet(description,limite):
         contexte=part[max(0,t.start()-62):t.end()+62]
         if not re.search(r'a pied|de marche',contexte): continue
         if not re.search(metro,contexte): continue
-        if re.search(r"serge gainsbourg|romainville|montreuil hopital|la dhuys|coteaux? beauclair|rosny",contexte): continue
+        if re.search(hors_ligne,contexte): continue
         if limite and not re.search(ouest,contexte): continue
         ok=True
         if re.search(ligne11,contexte) and not limite: return '⭐ Favori ligne 11'
@@ -56,11 +58,23 @@ def verifier(fiche,desc,cp,pieces,surface,loyer,trace=None):
             return 'Jardin à vérifier · '+infos,False
     elif not re.search(r'\betage [1-9]\d*\b|\b(?:[1-9]\d*\s*(?:er|eme|e)|premier|deuxieme|troisieme) etage',fiche):
         return 'Étage à vérifier · '+infos,False
-    statut=trajet(desc,cp in ('75008','75009','75017','75018'))
-    if not statut: return 'Trajet à vérifier · '+infos,False
+    limite=cp in ('75008','75009','75017','75018')
+    statut=trajet(desc,limite)
+    if not statut:
+        # Dans les secteurs ouest, le trajet fait partie du périmètre géographique.
+        if limite or re.search(hors_ligne,desc):
+            return 'Trajet à vérifier · '+infos,False
+        for phrase in re.split(r'[.;!?]',desc):
+            if not re.search(metro,phrase): continue
+            if (any(int(t[1])>10 for t in re.finditer(duree,phrase))
+                    or re.search(r'plus de 10\s*min|loin du metro',phrase)):
+                return 'Trajet à vérifier · '+infos,False
+        statut='🔎 Trajet métro à vérifier'
+    else:
+        statut+=' (selon l’annonce)'
     if trace is not None:
         trace.extend((desc,cp,pieces,surface,loyer))
-    return statut+' (selon l’annonce) · '+infos,True
+    return statut+' · '+infos,True
 
 zones_valides={'75003','75010','75011','75019','75020','93260','75008','75009','75017','75018'}
 

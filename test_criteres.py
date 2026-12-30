@@ -19,11 +19,32 @@ class TestCriteres(unittest.TestCase):
         self.assertFalse(self.fiche(etage='')[1])
 
     def test_metro(self):
-        self.assertFalse(self.fiche(trajet='Métro Jourdain')[1])
+        self.assertTrue(self.fiche(trajet='Métro Jourdain')[1])
         self.assertFalse(self.fiche(trajet='Métro Jourdain à 11 min à pied')[1])
         self.assertFalse(self.fiche(cp='75017')[1])
         self.assertTrue(self.fiche(cp='75017',trajet='Métro La Fourche à 9 min de marche')[1])
         self.assertFalse(self.fiche(trajet='Métro Nation à 5 min à pied')[0].startswith('⭐'))
+
+    def test_trajet_inconnu(self):
+        for cp in ('75003','75010','75011','75019','75020','93260'):
+            label,ok=self.fiche(cp=cp,trajet='Calme et lumineux.')
+            self.assertTrue(ok)
+            self.assertTrue(label.startswith('🔎'))
+        for cp in ('75008','75009','75017','75018'):
+            self.assertFalse(self.fiche(cp=cp,trajet='Métro La Fourche')[1])
+        self.assertFalse(self.fiche(trajet='À plus de 10 min à pied du métro')[1])
+        self.assertFalse(self.fiche(trajet='15 minutes du métro')[1])
+        self.assertFalse(self.fiche(trajet='Métro Jourdain')[0].startswith('⭐'))
+
+    def test_analyse_sans_metro(self):
+        from unittest.mock import patch
+        from veille import analyser
+        page='<title>Location studio Paris 11ème</title><body>Appartement 23 m² 980 € CC au 2e étage.</body>'
+        with patch('veille.charger',return_value=page):
+            label,ok,profil=analyser(('https://agence.fr/123',('multi','location')))
+        self.assertTrue(ok)
+        self.assertEqual(profil['prix'],98000)
+        self.assertIn('à vérifier',label)
 
     def test_terminus(self):
         self.assertTrue(self.fiche(trajet='Métro Mairie des Lilas à 10 min à pied')[0].startswith('⭐'))
